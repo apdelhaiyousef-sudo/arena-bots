@@ -1,0 +1,71 @@
+Arena Bots - build notes
+
+Toolchain used
+  NVGT 0.90.0 dev (release asset nvgt_0.90.0_dev.tar.gz, Linux x86_64, tag "latest")
+  Android SDK build-tools 34.0.0, platform android-34
+  JDK 17
+  apksigner and zipalign from build-tools 34.0.0
+
+How the APK is made
+  NVGT ships a prebuilt Android stub (stub/nvgt_android.bin in the tarball). Compiling
+  with -p android packs the compiled script and the asset files into that stub, which is
+  why a working APK needs no Gradle and no Android Studio. Only the SDK tools above are
+  required.
+
+  Command:
+    nvgt -c -p android -q \
+      -s build.android_install=0 \
+      -s build.product_identifier=com.yousef.arenabots \
+      -s build.product_version=1.0 \
+      -s build.product_version_code=1 \
+      arena.nvgt
+
+  build.android_install=0 is needed off-device, otherwise NVGT tries to push the APK with
+  adb after building.
+
+Trap 1: aapt2 and an empty argument
+  NVGT's bundler calls aapt2 with an empty string in its argument list. aapt2 reads an
+  empty argument as an input file and fails with "error: failed to open file: No such file
+  or directory". Fix: keep the real binary as aapt2.real and put a wrapper named aapt2 in
+  front of it that drops empty arguments. The wrapper is in tools/aapt2-wrapper.py:
+
+    mv $ANDROID_HOME/build-tools/34.0.0/aapt2 $ANDROID_HOME/build-tools/34.0.0/aapt2.real
+    cp tools/aapt2-wrapper.py $ANDROID_HOME/build-tools/34.0.0/aapt2
+    chmod +x $ANDROID_HOME/build-tools/34.0.0/aapt2
+
+Trap 2: NVGT overwrites the keystore you pass it
+  Setting build.android_signature_cert and build.android_signature_password does not sign
+  with your existing key. NVGT generates a new key pair, writes it to the path you gave,
+  and signs with that (certificate CN=NVGT, keystore alias "game"). Pointing it at the
+  release keystore destroys that file.
+
+  So the release APK is signed afterwards, by hand:
+
+    cp arena.apk /tmp/base.apk
+    zip -q -d /tmp/base.apk "META-INF/GAME.SF" "META-INF/GAME.RSA" "META-INF/MANIFEST.MF"
+    zipalign -p -f 4 /tmp/base.apk /tmp/aligned.apk
+    apksigner sign --ks release.jks --ks-key-alias elena \
+      --ks-pass pass:... --key-pass pass:... --out arena-bots-1.0.apk /tmp/aligned.apk
+    apksigner verify --print-certs arena-bots-1.0.apk
+
+  Keep the release keystore somewhere NVGT is never pointed at.
+
+Headless testing
+  nvgt arena.nvgt -- --selftest
+  The "--" is required: arguments after it reach the script through the ARGS array,
+  anything before it is parsed by nvgt itself.
+
+  selftest() builds the weapons, spawns round 1, cycles every weapon, fires, reloads,
+  heals, then aims and shoots until the player dies or the arena is clear, and finally
+  idles for 60 simulated seconds so the bots get their hits in. It prints the results and
+  exits, so the whole fight loop can be checked on a machine with no phone.
+
+Audio with no sound device
+  Creating and playing through sound_pool throws if the platform has no audio device,
+  which used to abort the game on the first sound. initAudio() now wraps the pool
+  creation in try/catch and playAt/playSelf skip all sound when audio is unavailable, so
+  the game keeps running silently instead of crashing.
+
+Android runtime behaviour that could not be checked here
+  No device or emulator was available, so gesture input, real audio latency, speech output
+  and install on a real phone are untested.

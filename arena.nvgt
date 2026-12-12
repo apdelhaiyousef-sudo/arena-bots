@@ -1,0 +1,590 @@
+// Arena Bots - an arena fight against bots, played by ear.
+// Built with the NonVisual Gaming Toolkit (NVGT), https://nvgt.dev
+//
+// Weapon recordings: Zomblind (c) 2013 Antonio Fernandez Ares, Apache License 2.0.
+// Bot footsteps and voices: OpenFPS (c) 2026, MIT License.
+// Everything else in this file is original.
+
+#include "sound_pool.nvgt"
+#include "speech.nvgt"
+
+#pragma asset "sounds/pistol.wav"
+#pragma asset "sounds/rifle.wav"
+#pragma asset "sounds/chainsaw.wav"
+#pragma asset "sounds/sword.wav"
+#pragma asset "sounds/reload_pistol.wav"
+#pragma asset "sounds/reload_rifle.wav"
+#pragma asset "sounds/step_01.ogg"
+#pragma asset "sounds/step_02.ogg"
+#pragma asset "sounds/step_03.ogg"
+#pragma asset "sounds/step_04.ogg"
+#pragma asset "sounds/alert.ogg"
+#pragma asset "sounds/taunt.ogg"
+#pragma asset "sounds/fall.ogg"
+#pragma asset "sounds/hurt.ogg"
+
+
+
+sound_pool@ sp;
+
+class Weapon {
+	string name;
+	string shotSound;
+	string reloadSound;
+	int damage;
+	double range;
+	double cone;
+	int magSize;
+	int ammo;
+	int reserve;
+	double interval;
+	double reloadTime;
+	bool melee;
+	bool autoFire;
+
+	Weapon(string n, string snd, string rel, int dmg, double rng, double cn, int mag, int res,
+	       double iv, double rt, bool mel, bool aut) {
+		name = n; shotSound = snd; reloadSound = rel; damage = dmg; range = rng; cone = cn;
+		magSize = mag; ammo = mag; reserve = res; interval = iv; reloadTime = rt;
+		melee = mel; autoFire = aut;
+	}
+}
+
+class Bot {
+	double x, y;
+	double health;
+	double speed;
+	double range;
+	double damage;
+	double fireInterval;
+	bool ranged;
+	bool alive;
+	bool alerted;
+	double fireTimer;
+	double stepTimer;
+	double tauntTimer;
+	int kind;
+
+	Bot(double px, double py, int k) {
+		x = px; y = py; kind = k; alive = true; alerted = false;
+		if (k == 0) {          // rusher
+			health = 40; speed = 3.6; range = 1.8; damage = 8; fireInterval = 1.1; ranged = false;
+		} else if (k == 1) {   // gunner
+			health = 55; speed = 2.1; range = 13.0; damage = 9; fireInterval = 1.5; ranged = true;
+		} else {               // heavy
+			health = 150; speed = 1.35; range = 2.2; damage = 18; fireInterval = 1.9; ranged = false;
+		}
+		fireTimer = 1.2;
+		stepTimer = 0.2 + random(0, 400) / 1000.0;
+		tauntTimer = 6.0 + random(0, 6000) / 1000.0;
+	}
+}
+
+Weapon@[] weapons;
+array<Bot@> bots;
+
+double px = 0, py = 0, yaw = 0;
+double health = 100;
+int medkits = 2;
+int roundNum = 1;
+int kills = 0;
+int score = 0;
+int weaponIndex = 0;
+bool paused = false;
+bool over = false;
+bool running = true;
+double reloadLeft = 0;
+double fireCooldown = 0;
+double healCooldown = 0;
+
+// ---- touch state -------------------------------------------------------
+int fingersDown = 0;
+int maxFingers = 0;
+double startX = 0, startY = 0, lastX = 0, lastY = 0;
+uint64 pressTime = 0;
+int startHalf = -1;
+bool moved = false;
+bool bursting = false;
+double turnInput = 0, walkInput = 0;
+
+void buildWeapons() {
+	weapons.insert_last(Weapon("Pistol", "sounds/pistol.wav", "sounds/reload_pistol.wav",
+		20, 18.0, 0.35, 12, 60, 0.35, 1.4, false, false));
+	weapons.insert_last(Weapon("Rifle", "sounds/rifle.wav", "sounds/reload_rifle.wav",
+		14, 26.0, 0.22, 30, 90, 0.11, 1.8, false, true));
+	weapons.insert_last(Weapon("Chainsaw", "sounds/chainsaw.wav", "sounds/reload_rifle.wav",
+		45, 3.5, 1.05, 200, 400, 0.18, 2.4, false, true));
+	weapons.insert_last(Weapon("Katana", "sounds/sword.wav", "",
+		70, 3.0, 1.20, 0, 0, 0.55, 0.0, true, false));
+}
+
+bool audioOK = true;
+
+void playAt(string file, double sx, double sy) {
+	if (!audioOK || @sp == null) return;
+	try {
+		sp.play_3d(file, float(px), float(py), 0, float(sx), float(sy), 0, yaw, false);
+	} catch {
+		audioOK = false;
+	}
+}
+
+void playSelf(string file) {
+	if (!audioOK || @sp == null) return;
+	try {
+		sp.play_3d(file, float(px), float(py), 0, float(px), float(py), 0, yaw, false);
+	} catch {
+		audioOK = false;
+	}
+}
+
+// Audio is optional: a phone or a headless run with no working sound device keeps playing silently.
+void initAudio() {
+	audioOK = false;
+	if (@sp != null) return;
+	try {
+		@sp = sound_pool();
+		sp.max_distance = 90;
+		audioOK = true;
+	} catch {
+		@sp = null;
+		audioOK = false;
+	}
+}
+
+string stepSound() {
+	int n = random(1, 4);
+	if (n == 1) return "sounds/step_01.ogg";
+	if (n == 2) return "sounds/step_02.ogg";
+	if (n == 3) return "sounds/step_03.ogg";
+	return "sounds/step_04.ogg";
+}
+
+double distTo(Bot@ b) {
+	double dx = b.x - px;
+	double dy = b.y - py;
+	return sqrt(dx * dx + dy * dy);
+}
+
+double angleTo(Bot@ b) {
+	double dx = b.x - px;
+	double dy = b.y - py;
+	double a = atan2(dx, dy) * 180.0 / pi;   // 0 = north, clockwise
+	while (a < 0) a += 360;
+	return a;
+}
+
+double angleDiff(double a, double b) {
+	double d = a - b;
+	while (d > 180) d -= 360;
+	while (d < -180) d += 360;
+	return d;
+}
+
+string directionWord(Bot@ b) {
+	double rel = angleDiff(angleTo(b), yaw);
+	double d = distTo(b);
+	string side;
+	if (abs(rel) < 25) side = "ahead";
+	else if (abs(rel) > 155) side = "behind";
+	else side = rel < 0 ? "left" : "right";
+	string dist;
+	if (d < 4) dist = "close";
+	else if (d < 10) dist = "nearby";
+	else dist = "far";
+	return side + ", " + dist;
+}
+
+Bot@ nearestBot() {
+	Bot@ best = null;
+	double bd = 99999;
+	for (uint i = 0; i < bots.length(); i++) {
+		Bot@ b = bots[i];
+		if (!b.alive) continue;
+		double d = distTo(b);
+		if (d < bd) { bd = d; @best = b; }
+	}
+	return best;
+}
+
+int aliveCount() {
+	int n = 0;
+	for (uint i = 0; i < bots.length(); i++) if (bots[i].alive) n++;
+	return n;
+}
+
+string statusText() {
+	Weapon@ w = weapons[weaponIndex];
+	string ammo;
+	if (w.melee) ammo = "melee";
+	else ammo = "" + w.ammo + " rounds, " + w.reserve + " in reserve";
+	string s = "Health " + int(health) + ". " + w.name + ", " + ammo + ". ";
+	s += "" + medkits + " medkits. Round " + roundNum + ", " + aliveCount() + " bots left. ";
+	Bot@ b = nearestBot();
+	if (@b != null) s += "Nearest bot, " + directionWord(b) + ".";
+	else s += "Nobody near.";
+	return s;
+}
+
+void speakStatus() {
+	speak(statusText(), true);
+}
+
+void say(string text, bool interrupt = false) {
+	speak(text, interrupt);
+}
+
+// ---- combat ------------------------------------------------------------
+
+void damageBot(Bot@ b, int amount) {
+	if (!b.alive) return;
+	b.health -= amount;
+	if (b.health <= 0) {
+		b.alive = false;
+		kills++;
+		score += 25;
+		playAt("sounds/fall.ogg", b.x, b.y);
+		say("Down. " + aliveCount() + " left.");
+	} else {
+		playAt("sounds/hurt.ogg", b.x, b.y);
+	}
+}
+
+void fire() {
+	Weapon@ w = weapons[weaponIndex];
+	if (reloadLeft > 0 || fireCooldown > 0) return;
+	if (!w.melee) {
+		if (w.ammo <= 0) {
+			fireCooldown = 0.35;
+			playSelf("sounds/reload_pistol.wav");
+			say("Empty. Reload.", true);
+			return;
+		}
+		w.ammo--;
+	}
+	fireCooldown = w.interval;
+	playSelf(w.shotSound);
+	Bot@ best = null;
+	double bd = 99999;
+	for (uint i = 0; i < bots.length(); i++) {
+		Bot@ b = bots[i];
+		if (!b.alive) continue;
+		double d = distTo(b);
+		if (d > w.range) continue;
+		double rel = abs(angleDiff(angleTo(b), yaw));
+		if (rel > w.cone * 57.2958) continue;
+		if (d < bd) { bd = d; @best = b; }
+	}
+	if (@best != null) damageBot(best, w.damage);
+}
+
+void reload() {
+	Weapon@ w = weapons[weaponIndex];
+	if (w.melee) { say(w.name + " does not reload.", true); return; }
+	if (reloadLeft > 0) return;
+	if (w.ammo >= w.magSize) { say("Full.", true); return; }
+	if (w.reserve <= 0) { say("No rounds left.", true); return; }
+	reloadLeft = w.reloadTime;
+	say("Reloading " + w.name + ".", true);
+}
+
+void finishReload() {
+	Weapon@ w = weapons[weaponIndex];
+	if (w.melee) return;
+	int need = w.magSize - w.ammo;
+	int take = need < w.reserve ? need : w.reserve;
+	w.ammo += take;
+	w.reserve -= take;
+	playSelf(w.reloadSound);
+	say("Loaded. " + w.ammo + " rounds.", true);
+}
+
+void cycleWeapon(int dir) {
+	weaponIndex = (weaponIndex + dir + 4) % 4;
+	Weapon@ w = weapons[weaponIndex];
+	reloadLeft = 0;
+	fireCooldown = 0.25;
+	if (w.melee) say(w.name + ". Melee.", true);
+	else say(w.name + ". " + w.ammo + " rounds, " + w.reserve + " in reserve.", true);
+}
+
+void heal() {
+	if (healCooldown > 0) { say("You can heal in " + int(healCooldown) + " seconds.", true); return; }
+	if (medkits <= 0) { say("No medkits left.", true); return; }
+	if (health >= 100) { say("Health is full.", true); return; }
+	medkits--;
+	health += 40;
+	if (health > 100) health = 100;
+	healCooldown = 12;
+	say("Health " + int(health) + ". " + medkits + " medkits left.", true);
+}
+
+void hurtPlayer(double amount, Bot@ from) {
+	health -= amount;
+	if (@from != null) playAt("sounds/hurt.ogg", from.x, from.y);
+	if (health <= 0) {
+		health = 0;
+		over = true;
+		if (@sp != null) sp.destroy_all();
+		say("You are down. Round " + roundNum + ", " + kills + " kills, score " + score + ".", true);
+	} else if (health < 35) {
+		say("Health " + int(health) + ". Heal now.", true);
+	}
+}
+
+// ---- rounds ------------------------------------------------------------
+
+void spawnRound(int n) {
+	bots.resize(0);
+	int count = 2 + n;
+	if (count > 7) count = 7;
+	for (int i = 0; i < count; i++) {
+		double ang = random(0, 3599) / 10.0 * pi / 180.0;
+		double rad = 12 + random(0, 800) / 100.0;
+		int kind = 0;
+		if (n >= 2) {
+			int r = random(0, 99);
+			kind = r < 55 ? 0 : (r < 85 ? 1 : 2);
+		} else if (n == 1) {
+			kind = random(0, 99) < 70 ? 0 : 1;
+		}
+		bots.insert_last(Bot(px + sin(ang) * rad, py + cos(ang) * rad, kind));
+	}
+	playSelf("sounds/alert.ogg");
+	say("Round " + n + ". " + count + " bots.", true);
+}
+
+// ---- simulation --------------------------------------------------------
+
+void update(double dt) {
+	if (reloadLeft > 0) {
+		reloadLeft -= dt;
+		if (reloadLeft <= 0) { reloadLeft = 0; finishReload(); }
+	}
+	if (fireCooldown > 0) fireCooldown -= dt;
+	if (healCooldown > 0) healCooldown -= dt;
+
+	// move
+	if (abs(turnInput) > 0.01 || abs(walkInput) > 0.01) {
+		yaw += turnInput * 150.0 * dt;
+		while (yaw >= 360) yaw -= 360;
+		while (yaw < 0) yaw += 360;
+		if (abs(walkInput) > 0.01) {
+			double step = 3.0 * walkInput * dt;
+			double rad = yaw * pi / 180.0;
+			px += sin(rad) * step;
+			py += cos(rad) * step;
+			double r = sqrt(px * px + py * py);
+			if (r > 22) { px *= 22 / r; py *= 22 / r; }
+		}
+	}
+
+	if (bursting) fire();
+
+	for (uint i = 0; i < bots.length(); i++) {
+		Bot@ b = bots[i];
+		if (!b.alive) continue;
+		double d = distTo(b);
+		if (!b.alerted && d < 16) {
+			b.alerted = true;
+			playAt("sounds/alert.ogg", b.x, b.y);
+		}
+		if (d > b.range) {
+			double rad = (angleTo(b) + 180) * pi / 180.0;
+			b.x += sin(rad) * b.speed * dt;
+			b.y += cos(rad) * b.speed * dt;
+			b.stepTimer -= dt;
+			if (b.stepTimer <= 0) {
+				b.stepTimer = 0.55 - b.speed * 0.05;
+				playAt(stepSound(), b.x, b.y);
+			}
+		} else {
+			b.fireTimer -= dt;
+			if (b.fireTimer <= 0) {
+				b.fireTimer = b.fireInterval;
+				if (b.ranged) playAt("sounds/rifle.wav", b.x, b.y);
+				hurtPlayer(b.damage, b);
+			}
+		}
+		b.tauntTimer -= dt;
+		if (b.tauntTimer <= 0) {
+			b.tauntTimer = 9 + random(0, 9000) / 1000.0;
+			playAt("sounds/taunt.ogg", b.x, b.y);
+		}
+	}
+
+	if (aliveCount() == 0 && !over) {
+		roundNum++;
+		score += 50;
+		medkits++;
+		if (medkits > 3) medkits = 3;
+		say("Round clear. Score " + score + ". Medkit.", true);
+		spawnRound(roundNum);
+	}
+}
+
+// ---- touch -------------------------------------------------------------
+
+void releaseGesture(uint64 now) {
+	double dur = (now - pressTime) / 1000.0;
+	double dx = lastX - startX;
+	double dy = lastY - startY;
+	double dist = sqrt(dx * dx + dy * dy);
+
+	if (maxFingers >= 3) { }
+	else if (maxFingers == 2) {
+		if (dy > 0.08 && dur < 0.9) heal();
+		else if (dur < 0.45 && dist < 0.06) reload();
+	}
+	else if (startHalf == 1) {
+		if (dist > 0.10 && abs(dy) > abs(dx) && dur < 0.7) {
+			cycleWeapon(dy < 0 ? 1 : -1);
+		} else if (dist < 0.03 && dur < 0.35 && !bursting) {
+			fire();
+		}
+	}
+	else if (startHalf == 0) {
+		if (dist < 0.03 && dur < 0.35) speakStatus();
+	}
+	bursting = false;
+	turnInput = 0;
+	walkInput = 0;
+}
+
+void handleTouch(uint64 now) {
+	touch_finger[]@ f = query_touch_device();
+	int n = f is null ? 0 : int(f.length());
+
+	if (n > 0 && fingersDown == 0) {
+		pressTime = now;
+		startX = f[0].x; startY = f[0].y;
+		lastX = startX; lastY = startY;
+		startHalf = startX < 0.5 ? 0 : 1;
+		maxFingers = 1;
+		moved = false;
+		bursting = false;
+	}
+	else if (n > 0) {
+		maxFingers = maxFingers > n ? maxFingers : n;
+		if (n == 1) {
+			lastX = f[0].x; lastY = f[0].y;
+			double dx = lastX - startX;
+			double dy = lastY - startY;
+			if (sqrt(dx * dx + dy * dy) > 0.03) moved = true;
+			if (startHalf == 0 && maxFingers == 1) {
+				double t = dx / 0.15;
+				if (t > 1) t = 1;
+				if (t < -1) t = -1;
+				if (abs(t) < 0.12) t = 0;
+				turnInput = t;
+				double w = -dy / 0.20;
+				if (w > 1) w = 1;
+				if (w < -1) w = -1;
+				if (abs(w) < 0.12) w = 0;
+				walkInput = w;
+			}
+		}
+		if (maxFingers >= 3 && !paused) {
+			paused = true;
+			say("Paused. Three fingers to resume.", true);
+		}
+		if (maxFingers == 1 && startHalf == 1 && !moved && (now - pressTime) >= 350) {
+			bursting = true;
+		}
+	}
+	else if (n == 0 && fingersDown > 0) {
+		if (maxFingers >= 3 && paused) {
+			paused = false;
+			say("Resumed.", true);
+		} else {
+			releaseGesture(now);
+		}
+	}
+	fingersDown = n;
+}
+
+// ---- main --------------------------------------------------------------
+
+// A headless run of the same game code, used to check the simulation off-device.
+void selftest() {
+	print("Arena Bots self test");
+	buildWeapons();
+	initAudio();
+	print("weapons " + weapons.length() + ", audio " + (audioOK ? "ok" : "unavailable, continuing silently"));
+
+	spawnRound(1);
+	print("round 1 bots " + bots.length() + " alive " + aliveCount());
+	print("status: " + statusText());
+
+	for (int i = 0; i < 4; i++) {
+		print("weapon " + (i + 1) + " " + weapons[weaponIndex].name + " ammo " + weapons[weaponIndex].ammo);
+		fire(); fire(); fire();
+		update(0.5);
+		cycleWeapon(1);
+	}
+
+	reload();
+	for (int i = 0; i < 40; i++) update(0.05);
+	print("after reload " + weapons[weaponIndex].name + ": ammo " + weapons[weaponIndex].ammo
+		+ ", reserve " + weapons[weaponIndex].reserve);
+
+	health = 50;
+	heal();
+	print("after heal: health " + int(health) + ", medkits " + medkits);
+
+	int guard = 0;
+	while (!over && guard < 30000) {
+		Bot@ b = nearestBot();
+		if (@b == null) break;
+		double diff = angleDiff(angleTo(b), yaw);
+		if (abs(diff) > 2) yaw += diff > 0 ? 2 : -2;
+		while (yaw < 0) yaw += 360;
+		while (yaw >= 360) yaw -= 360;
+		if (abs(angleDiff(angleTo(b), yaw)) < 8 && distTo(b) <= weapons[weaponIndex].range) fire();
+		if (!weapons[weaponIndex].melee && weapons[weaponIndex].ammo <= 0) reload();
+		update(0.02);
+		guard++;
+	}
+	print("fight: over " + (over ? "yes" : "no") + ", kills " + kills + ", round " + roundNum
+		+ ", health " + int(health) + ", score " + score);
+
+	int before = int(health);
+	for (int i = 0; i < 3000 && !over; i++) update(0.02);
+	print("idle soak: health " + int(health) + " (was " + before + "), over " + (over ? "yes" : "no")
+		+ ", round " + roundNum + ", bots " + aliveCount());
+	print("self test complete");
+}
+
+void main() {
+	if (ARGS.length() > 1 && ARGS[1] == "--selftest") {
+		selftest();
+		return;
+	}
+	show_window("Arena Bots");
+	buildWeapons();
+	initAudio();
+
+	say("Arena Bots. Tap the left half for your status, drag it to move. "
+		+ "Tap the right half to fire, hold it to keep firing, swipe up or down to change weapon. "
+		+ "Two fingers reloads, three fingers pauses.", true);
+	wait(600);
+	spawnRound(1);
+
+	uint64 last = ticks();
+	while (running) {
+		uint64 now = ticks();
+		double dt = (now - last) / 1000.0;
+		last = now;
+		if (dt > 0.15) dt = 0.15;
+		handleTouch(now);
+		if (!paused && !over) update(dt);
+		if (@sp != null) sp.update_listener_2d(float(px), float(py), yaw);
+		if (over) {
+			wait(2500);
+			running = false;
+		}
+		wait(8);
+	}
+	say("Game over. Score " + score + ".", true);
+	wait(1200);
+}

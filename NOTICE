@@ -1,0 +1,31 @@
+Arena Bots - third party notices
+
+1. NVGT (NonVisual Gaming Toolkit)
+   Copyright (c) 2022-2025 Sam Tupy - https://nvgt.dev - https://github.com/samtupy/nvgt
+   Licence: zlib-style (see licences/LICENSE-nvgt.md). The APK is built with NVGT and
+   embeds the NVGT Android runtime, so this notice ships with the app.
+
+2. Sound effects from OpenFPS - https://github.com/churst90/open-fps
+   Copyright (c) 2022-2026 Cody Hurst. Licence: MIT (see licences/LICENSE-openfps.txt).
+   Files copied unmodified (renamed only), from OpenFPS.Client/ASSETS/SOUNDS:
+     FOOTSTEPS/Cement/boots/jog/cement_boots_jog_01.ogg -> sounds/step_01.ogg
+     FOOTSTEPS/Cement/boots/jog/cement_boots_jog_02.ogg -> sounds/step_02.ogg
+     FOOTSTEPS/Cement/boots/jog/cement_boots_jog_03.ogg -> sounds/step_03.ogg
+     FOOTSTEPS/Cement/boots/jog/cement_boots_jog_04.ogg -> sounds/step_04.ogg
+     VOICES/Ryan/yell_get_out_of_the_way.ogg            -> sounds/alert.ogg
+     VOICES/Ryan/yell_hey_watch_it_buddy.ogg            -> sounds/taunt.ogg
+     VOICES/Ryan/yell_are_you_kidding_me.ogg            -> sounds/hurt.ogg
+     LANDING/Carpet/carpet_shoes_land_01.ogg            -> sounds/fall.ogg
+
+3. Weapon sounds from Zomblind - https://github.com/deantares/zomblind
+   Licence: Apache License 2.0 (see licences/LICENSE-zomblind.txt).
+   Files copied unmodified (renamed only), from assets/sounds:
+     pistol_shot.wav   -> sounds/pistol.wav
+     pistol_reload.wav -> sounds/reload_pistol.wav
+     rifle_shot.wav    -> sounds/rifle.wav
+     rifle_reload.wav  -> sounds/reload_rifle.wav
+     chainsaw_shot.wav -> sounds/chainsaw.wav
+     katana.wav        -> sounds/sword.wav
+
+Game code (arena.nvgt) is original, written for this project. No code was taken
+from Zomblind, OpenFPS or any other game; only the sound files listed above.
