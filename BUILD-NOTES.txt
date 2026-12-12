@@ -18,7 +18,7 @@ How the APK is made
       -s build.product_identifier=com.yousef.arenabots \
       -s build.product_version=1.0 \
       -s build.product_version_code=1 \
-      arena.nvgt
+      "Arena Bots.nvgt"
 
   build.android_install=0 is needed off-device, otherwise NVGT tries to push the APK with
   adb after building.
@@ -51,7 +51,7 @@ Trap 2: NVGT overwrites the keystore you pass it
   Keep the release keystore somewhere NVGT is never pointed at.
 
 Headless testing
-  nvgt arena.nvgt -- --selftest
+  nvgt "Arena Bots.nvgt" -- --selftest
   The "--" is required: arguments after it reach the script through the ARGS array,
   anything before it is parsed by nvgt itself.
 

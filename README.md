@@ -2,7 +2,7 @@
 
 An audio-only arena shooter for Android. Bots close in on you from all directions and you fight back by ear, using touch gestures on a blank screen. No graphics, no screen reader needed, no network.
 
-The game is written from scratch in NVGT script (AngelScript) for the NonVisual Gaming Toolkit. It is not a port: the bot AI, weapons, rounds, gesture handling and spoken status are all in `arena.nvgt`.
+The game is written from scratch in NVGT script (AngelScript) for the NonVisual Gaming Toolkit. It is not a port: the bot AI, weapons, rounds, gesture handling and spoken status are all in `Arena Bots.nvgt`.
 
 ## Gestures
 
@@ -56,12 +56,12 @@ nvgt -c -p android -q \
   -s build.product_identifier=com.yousef.arenabots \
   -s build.product_version=1.0 \
   -s build.product_version_code=1 \
-  arena.nvgt
+  "Arena Bots.nvgt"
 ```
 
 `BUILD-NOTES.txt` covers the two traps in that path: an aapt2 argument bug in NVGT's Android bundler, and NVGT overwriting the keystore you point it at.
 
-The game also compiles and runs on desktop Linux (`nvgt -c arena.nvgt`), which is how the simulation was tested off-device. `nvgt arena.nvgt -- --selftest` runs a headless check of the fight loop.
+The game also compiles and runs on desktop Linux (`nvgt -c "Arena Bots.nvgt"`), which is how the simulation was tested off-device. `nvgt "Arena Bots.nvgt" -- --selftest` runs a headless check of the fight loop.
 
 ## Tested
 

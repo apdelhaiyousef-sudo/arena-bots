@@ -27,5 +27,5 @@ Arena Bots - third party notices
      chainsaw_shot.wav -> sounds/chainsaw.wav
      katana.wav        -> sounds/sword.wav
 
-Game code (arena.nvgt) is original, written for this project. No code was taken
+Game code ("Arena Bots.nvgt") is original, written for this project. No code was taken
 from Zomblind, OpenFPS or any other game; only the sound files listed above.
